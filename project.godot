@@ -1,0 +1,12 @@
+; Minimal project so the demo opens straight from a clone.
+config_version=5
+
+[application]
+config/name="Paper Sprites Demo"
+run/main_scene="res://addons/paper_sprites/demo/demo.tscn"
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/paper_sprites/plugin.cfg")
+
+[rendering]
+textures/canvas_textures/default_texture_filter=0
