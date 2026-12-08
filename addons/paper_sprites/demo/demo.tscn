@@ -1,7 +1,8 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://addons/paper_sprites/demo/demo.gd" id="1_demo"]
 [ext_resource type="Script" path="res://addons/paper_sprites/paper_card.gd" id="2_card"]
+[ext_resource type="Resource" path="res://addons/paper_sprites/demo/dusk_palette.tres" id="3_dusk"]
 
 [sub_resource type="Environment" id="Env_1"]
 background_mode = 1
@@ -11,7 +12,7 @@ ambient_light_color = Color(0.82, 0.79, 0.82, 1)
 ambient_light_energy = 0.3
 
 [sub_resource type="PlaneMesh" id="Plane_1"]
-size = Vector2(9, 5)
+size = Vector2(10, 5)
 
 [node name="Demo" type="Node3D"]
 script = ExtResource("1_demo")
@@ -32,22 +33,29 @@ fov = 28.0
 mesh = SubResource("Plane_1")
 
 [node name="Tower" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.929, 0, 0.37, 0, 1, 0, -0.37, 0, 0.929, -1.5, 0, -0.6)
+transform = Transform3D(0.929, 0, 0.37, 0, 1, 0, -0.37, 0, 0.929, -2.25, 0, -0.6)
 script = ExtResource("2_card")
 grid = PackedStringArray(".kkk.kkk.kkk.", ".kak.kak.kak.", ".kskkksskksk.", "kaaaaaaaaaaak", "kssSssssSsssk", "kssSsskkSsssk", "kSSSSSkkSSSSk", "ksssSskkssSsk", ".kkkkkkkkkkk.")
 face_camera = false
 
 [node name="TowerLevel2" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.929, 0, 0.37, 0, 1, 0, -0.37, 0, 0.929, 0, 0, -0.6)
+transform = Transform3D(0.929, 0, 0.37, 0, 1, 0, -0.37, 0, 0.929, -0.75, 0, -0.6)
 script = ExtResource("2_card")
 grid = PackedStringArray(".kkk.kkk.kkk.", ".kak.kak.kak.", ".kskkksskksk.", "kaaaaaaaaaaak", "kssSssssSsssk", "kssSsskkSsssk", "kSSSSSkkSSSSk", "ksssSskkssSsk", ".kkkkkkkkkkk.")
 swap = {"S": "m", "a": "x", "e": "x", "s": "v"}
 face_camera = false
 
 [node name="TowerLevel3" type="MeshInstance3D" parent="."]
-transform = Transform3D(0.929, 0, 0.37, 0, 1, 0, -0.37, 0, 0.929, 1.5, 0, -0.6)
+transform = Transform3D(0.929, 0, 0.37, 0, 1, 0, -0.37, 0, 0.929, 0.75, 0, -0.6)
 script = ExtResource("2_card")
 grid = PackedStringArray(".kkk.kkk.kkk.", ".kak.kak.kak.", ".kskkksskksk.", "kaaaaaaaaaaak", "kssSssssSsssk", "kssSsskkSsssk", "kSSSSSkkSSSSk", "ksssSskkssSsk", ".kkkkkkkkkkk.")
 swap = {"S": "z", "a": "w", "e": "w", "s": "j"}
 rings = PackedStringArray("#dcc896")
+face_camera = false
+
+[node name="TowerDusk" type="MeshInstance3D" parent="."]
+transform = Transform3D(0.929, 0, 0.37, 0, 1, 0, -0.37, 0, 0.929, 2.25, 0, -0.6)
+script = ExtResource("2_card")
+grid = PackedStringArray(".kkk.kkk.kkk.", ".kak.kak.kak.", ".kskkksskksk.", "kaaaaaaaaaaak", "kssSssssSsssk", "kssSsskkSsssk", "kSSSSSkkSSSSk", "ksssSskkssSsk", ".kkkkkkkkkkk.")
+palette = ExtResource("3_dusk")
 face_camera = false

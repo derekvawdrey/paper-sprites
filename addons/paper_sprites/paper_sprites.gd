@@ -5,10 +5,13 @@ extends RefCounted
 ##   var card := PaperSprites.card([".kk.", "kyyk", ".kk."])      # MeshInstance3D standing card
 ##   var epic := PaperSprites.card(grid, ["#dcc896"])              # + a rarity ring
 ##   var img := PaperSprites.make_image(grid, ["#aebfcc:d"])       # dotted ring, for PNG export
+##   var night := PaperSprites.card(grid, [], false, true, true, load("res://night.tres"))  # own palette
 ##
 ## Grid format: an Array of equal-length Strings. '.' is transparent, every other character is
 ## a PaperPalette letter. The engine adds a 1 px cut edge (`edge`, white by default) by
 ## 8-neighbour dilation, then one ring per entry in `rings` ("#hex" or a letter; ":d" = dotted).
+## Every function that draws takes an optional palette (a PaperPalette resource); without one it
+## uses PaperPalette.active(): `current`, the project setting, or the built-in palette.
 
 const PaperPalette = preload("paper_palette.gd")
 
@@ -75,16 +78,13 @@ static func rows_g(rows: Array, ink := "k") -> Array:
 		return "" if ch == "." else ch, ink)
 
 
-## Load grids from JSON. Accepts {"G": {name: rows}} (with optional "PAL", applied if
-## `apply_palette`), a plain {name: rows}, or one sprite {"name": ..., "grid": rows}.
+## Load grids from JSON. Accepts {"G": {name: rows}} (with an optional "PAL" {letter: "#hex"}
+## that becomes PaperPalette.current if `apply_palette`), a plain {name: rows}, or one sprite
+## {"name": ..., "grid": rows}.
 static func load_grids(path: String, apply_palette := false) -> Dictionary:
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		push_error("PaperSprites: cannot open %s" % path)
-		return {}
-	var d = JSON.parse_string(f.get_as_text())
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not d is Dictionary:
-		push_error("PaperSprites: %s is not a JSON object" % path)
+		push_error("PaperSprites: cannot read %s as a JSON object" % path)
 		return {}
 	if apply_palette and d.has("PAL"):
 		PaperPalette.set_palette(d["PAL"])
@@ -97,7 +97,8 @@ static func load_grids(path: String, apply_palette := false) -> Dictionary:
 
 
 ## Grid + rings -> Image, padded by (1 + rings) transparent px on every side.
-static func make_image(g: Array, rings: Array = []) -> Image:
+static func make_image(g: Array, rings: Array = [], pal: PaperPalette = null) -> Image:
+	pal = PaperPalette.active(pal)
 	var P := 1 + rings.size()
 	var h := g.size()
 	var w: int = g[0].length()
@@ -140,7 +141,7 @@ static func make_image(g: Array, rings: Array = []) -> Image:
 	img.fill(Color(0, 0, 0, 0))
 	for idx in m.size():
 		if m[idx] != "":
-			img.set_pixel(idx % W2, idx / W2, PaperPalette.color(m[idx]))
+			img.set_pixel(idx % W2, idx / W2, PaperPalette.color(m[idx], pal))
 	return img
 
 
@@ -148,28 +149,25 @@ static func make_image(g: Array, rings: Array = []) -> Image:
 ## so linear sampling at a silhouette doesn't fade to a dark fringe.
 static func tex(img: Image) -> ImageTexture:
 	var out := img.duplicate()
-	var w := img.get_width()
-	var h := img.get_height()
-	for y in h:
-		for x in w:
-			if img.get_pixel(x, y).a > 0.0:
-				continue
-			for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
-				var q: Vector2i = Vector2i(x, y) + o
-				if q.x >= 0 and q.y >= 0 and q.x < w and q.y < h:
-					var c := img.get_pixelv(q)
-					if c.a > 0.0:
-						out.set_pixel(x, y, Color(c.r, c.g, c.b, 0.0))
-						break
+	out.fix_alpha_edges()
 	return ImageTexture.create_from_image(out)
 
 
+## Drop every cached image, texture and material (cards already built keep theirs).
+## Edited palettes get fresh cache entries, so call this after many live palette edits.
+static func clear_cache() -> void:
+	_info.clear()
+	_mats.clear()
+
+
 ## Cached card data: {img, tex, w, h (world units), pad (px), grid, rings}.
-static func info(g: Array, rings: Array = []) -> Dictionary:
-	var key := "/".join(PackedStringArray(g)) + "|" + ",".join(PackedStringArray(rings)) + "|" + edge
+static func info(g: Array, rings: Array = [], pal: PaperPalette = null) -> Dictionary:
+	pal = PaperPalette.active(pal)
+	var key := "/".join(PackedStringArray(g)) + "|" + ",".join(PackedStringArray(rings)) + "|" + edge + \
+		"|%d.%d" % [pal.get_instance_id(), pal.version]
 	if _info.has(key):
 		return _info[key]
-	var img := make_image(g, rings)
+	var img := make_image(g, rings, pal)
 	var d := {
 		"key": key, "img": img, "tex": tex(img),
 		"w": img.get_width() / px, "h": img.get_height() / px, "pad": 1 + rings.size(),
@@ -226,6 +224,13 @@ void fragment() {
 """
 
 
+## Lit cards: light the side that faces the camera as the front. A card mirrored with a
+## negative scale (a shooter turning to aim) flips its winding, so without this its visible side
+## counts as the back face and gets its normal turned away from the camera, and the sun.
+const LIT_LINES := """EMISSION = c.rgb * emit;
+	if (dot(NORMAL, VIEW) < 0.0) { NORMAL = -NORMAL; }"""
+
+
 static func shader(lit: bool, on_top := false, receive := false) -> Shader:
 	var key := "%s%s%s" % [lit, on_top, receive]
 	if not _shaders.has(key):
@@ -237,7 +242,7 @@ static func shader(lit: bool, on_top := false, receive := false) -> Shader:
 			modes.append("depth_test_disabled")
 		var sh := Shader.new()
 		sh.code = "shader_type spatial;\nrender_mode %s;\n" % ", ".join(modes) + \
-			SHADER_BODY.replace("EMIT_LINE", "EMISSION = c.rgb * emit;" if lit else "")
+			SHADER_BODY.replace("EMIT_LINE", LIT_LINES if lit else "")
 		_shaders[key] = sh
 	return _shaders[key]
 
@@ -276,16 +281,16 @@ static func quad(d: Dictionary, centered: bool, half := -1) -> QuadMesh:
 
 ## A paper card. Not centred = the origin sits on the sprite's bottom row (the cut edge hangs
 ## below), so it stands on the ground. The card faces +Z; turn its parent to face the camera.
-static func card(g: Array, rings: Array = [], centered := false, lit := true, shadow := true) -> MeshInstance3D:
+static func card(g: Array, rings: Array = [], centered := false, lit := true, shadow := true, pal: PaperPalette = null) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	set_card(mi, g, rings, centered, lit)
+	set_card(mi, g, rings, centered, lit, pal)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 
 
-## Re-skin an existing card (new grid, coat or rings) in place.
-static func set_card(mi: MeshInstance3D, g: Array, rings: Array = [], centered := false, lit := true) -> void:
-	var d := info(g, rings)
+## Re-skin an existing card (new grid, coat, rings or palette) in place.
+static func set_card(mi: MeshInstance3D, g: Array, rings: Array = [], centered := false, lit := true, pal: PaperPalette = null) -> void:
+	var d := info(g, rings, pal)
 	mi.mesh = quad(d, centered)
 	mi.material_override = material(d["tex"], lit)
 	mi.set_meta("info", d)

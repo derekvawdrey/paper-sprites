@@ -2,7 +2,8 @@
 extends MeshInstance3D
 ## A paper card you can place and edit in the scene tree. Paste rows into `grid`
 ## ('.' = transparent, letters = palette), or name a grid from `grids_json`.
-## Swaps, coat and rings are applied in that order, and the editor previews them live.
+## Swaps, coat and rings are applied in that order, drawn with `palette`, and the editor
+## previews them live.
 
 const PaperPalette = preload("paper_palette.gd")
 const PaperSprites = preload("paper_sprites.gd")
@@ -25,6 +26,12 @@ const PaperSprites = preload("paper_sprites.gd")
 @export var swap := {}:
 	set(v):
 		swap = v
+		_rebuild()
+## This card's own palette (a PaperPalette .tres). Empty = PaperPalette.active().
+## Edits to the palette resource show up live.
+@export var palette: PaperPalette:
+	set(v):
+		palette = v
 		_rebuild()
 ## Optional 3-letter light/mid/dark ramp, e.g. ["i", "c", "C"] for an ice coat.
 @export var coat: PackedStringArray = PackedStringArray():
@@ -51,6 +58,7 @@ const PaperSprites = preload("paper_sprites.gd")
 @export var flipped := false
 
 static var _json_cache := {}
+var _watched: PaperPalette = null
 
 
 func _ready() -> void:
@@ -70,10 +78,16 @@ func _rows() -> Array:
 func _rebuild() -> void:
 	if not is_inside_tree():
 		return
+	var pal := PaperPalette.active(palette)
+	if pal != _watched:
+		if _watched != null and _watched.changed.is_connected(_rebuild):
+			_watched.changed.disconnect(_rebuild)
+		_watched = pal
+		pal.changed.connect(_rebuild)
 	var g := PaperPalette.swap(_rows(), swap)
 	if coat.size() >= 3:
-		g = PaperPalette.coat(g, Array(coat))
-	PaperSprites.set_card(self, g, Array(rings), centered, lit)
+		g = PaperPalette.coat(g, Array(coat), pal)
+	PaperSprites.set_card(self, g, Array(rings), centered, lit, pal)
 
 
 func _process(_delta: float) -> void:

@@ -1,12 +1,23 @@
 @tool
-extends RefCounted
-## The letter palette and the two recolour operations. Static API, no autoload needed:
+extends Resource
+## A letter palette: which colour each grid letter draws as. It is a Resource, so you can save
+## one as a .tres and edit its colours in the inspector, or build one in code.
+##
+## Which palette a sprite uses, most specific first:
+##   1. one passed to the card:  PaperSprites.card(grid, [], false, true, true, my_palette)
+##      (or the `palette` field of a PaperCard node)
+##   2. PaperPalette.current, which you can set at runtime:  PaperPalette.current = load("res://night.tres")
+##   3. the project setting paper_sprites/palette (a .tres path)
+##   4. the built-in 32-letter palette (DEFAULT_HEX, also saved as default_palette.tres)
+##
 ##   const PaperPalette = preload("res://addons/paper_sprites/paper_palette.gd")
 ##   PaperPalette.swap(grid, {"S": "m", "s": "v"})      # fixed letter map (level / biome / elite)
 ##   PaperPalette.coat(grid, ["i", "c", "C"])           # every colour onto a light/mid/dark ramp
-##   PaperPalette.set_palette({"k": "#000000", ...})    # use your own letters
 
-## Default 32-letter palette (see SPRITE_SPEC.md in the Paper TD project).
+const Self = preload("paper_palette.gd")
+const SETTING := "paper_sprites/palette"
+
+## The built-in 32-letter palette (SPRITE_SPEC.md in the Paper TD project).
 const DEFAULT_HEX := {
 	"k": "#2b2230", "w": "#fbf7ef",
 	"G": "#2f5d3a", "g": "#3f7d45", "h": "#5ea04f", "l": "#8cc461",
@@ -18,41 +29,92 @@ const DEFAULT_HEX := {
 	"m": "#5d6b85", "v": "#7f8faa", "x": "#a9b7cf",
 	"j": "#ece5d3", "z": "#cbbf9f", "u": "#b88a2c", "f": "#ecc95c",
 }
-## Letters coat() never recolours (ink outline and white highlights).
-static var keep := ["k", "w"]
 
-static var HEX := {}
-static var PAL := {}
+## Letter -> colour.
+@export var colors: Dictionary[String, Color] = {}:
+	set(v):
+		colors = v
+		_edited()
+## Letters coat() leaves alone (the ink outline and white highlights).
+@export var keep: PackedStringArray = PackedStringArray(["k", "w"]):
+	set(v):
+		keep = v
+		_edited()
+
+## Bumped on every edit; sprite caches include it, so an edited palette rebuilds its cards.
+var version := 0
+
+## The palette sprites use when none is passed. Null = the project setting, else the default.
+static var current: Self = null
+static var _fallback: Self = null
 static var _swap_cache := {}
+static var _warned := {}
 
 
-## Replace the palette: {letter: "#rrggbb"}. Clears cached swaps.
-static func set_palette(hex: Dictionary) -> void:
-	HEX = hex.duplicate()
-	PAL.clear()
-	for k in HEX:
-		PAL[k] = Color(HEX[k])
-	_swap_cache.clear()
+func _edited() -> void:
+	version += 1
+	emit_changed()
 
 
-static func _ensure() -> void:
-	if PAL.is_empty():
-		set_palette(DEFAULT_HEX)
+## Change one letter's colour. Use this (or assign a whole new `colors`) rather than editing
+## the dictionary in place, so cards built from this palette know to rebuild.
+func set_color(letter: String, c: Color) -> void:
+	colors[letter] = c
+	_edited()
 
 
-## A palette letter or a "#rrggbb" string to a Color.
-static func color(ch: String) -> Color:
-	_ensure()
-	if PAL.has(ch):
-		return PAL[ch]
-	return Color(ch)
+## A palette from {letter: "#rrggbb" or Color}.
+static func from_hex(hex: Dictionary) -> Self:
+	var p := Self.new()
+	var c: Dictionary[String, Color] = {}
+	for k in hex:
+		c[k] = Color(hex[k])
+	p.colors = c
+	return p
 
 
-static func has_letter(ch: String) -> bool:
-	_ensure()
-	return PAL.has(ch)
+## The palette to use: `pal` if given, else `current`, else the project setting, else the default.
+static func active(pal: Self = null) -> Self:
+	if pal != null:
+		return pal
+	if current != null:
+		return current
+	if _fallback == null:
+		var path: String = ProjectSettings.get_setting(SETTING, "")
+		if path != "" and ResourceLoader.exists(path):
+			_fallback = load(path)
+		if _fallback == null:
+			_fallback = from_hex(DEFAULT_HEX)
+	return _fallback
 
 
+## Old API: make {letter: "#hex"} (or a palette) the current palette.
+static func set_palette(hex_or_palette) -> void:
+	current = hex_or_palette if hex_or_palette is Self else from_hex(hex_or_palette)
+
+
+## A palette letter or a "#rrggbb" string to a Color. A letter the palette doesn't have falls
+## back to the built-in palette, so a palette can list only the letters it changes.
+static func color(ch: String, pal: Self = null) -> Color:
+	var p := active(pal)
+	if p.colors.has(ch):
+		return p.colors[ch]
+	if DEFAULT_HEX.has(ch):
+		return Color(DEFAULT_HEX[ch])
+	if ch.begins_with("#"):
+		return Color(ch)
+	if not _warned.has(ch):
+		_warned[ch] = true
+		push_warning("PaperPalette: no colour for letter '%s'" % ch)
+	return Color.MAGENTA
+
+
+static func has_letter(ch: String, pal: Self = null) -> bool:
+	return active(pal).colors.has(ch)
+
+
+## Rec. 601 luma, as in the prototype (Color.get_luminance() uses Rec. 709 weights,
+## which would move some colours across coat()'s thresholds).
 static func lum(c: Color) -> float:
 	return c.r * 0.299 + c.g * 0.587 + c.b * 0.114
 
@@ -75,14 +137,14 @@ static func swap(grid: Array, map) -> Array:
 
 
 ## Map each colour (except `keep` letters and '.') onto ramp[0] if luminance > .62,
-## ramp[1] if > .35, else ramp[2].
-static func coat(grid: Array, ramp: Array) -> Array:
-	_ensure()
+## ramp[1] if > .35, else ramp[2]. Luminance is read from `pal` (or the active palette).
+static func coat(grid: Array, ramp: Array, pal: Self = null) -> Array:
+	var p := active(pal)
 	var map := {}
 	for row in grid:
 		for ch in row:
-			if ch == "." or ch in keep or map.has(ch):
+			if ch == "." or ch in p.keep or map.has(ch):
 				continue
-			var L := lum(PAL[ch]) if PAL.has(ch) else 0.53
+			var L := lum(color(ch, p)) if ch.length() == 1 else 0.53
 			map[ch] = ramp[0] if L > 0.62 else (ramp[1] if L > 0.35 else ramp[2])
 	return swap(grid, map)
